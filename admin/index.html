@@ -3527,7 +3527,10 @@ window.printInvoice = async function(orderId, btn) {
     // ===== Buat file PDF (semua perangkat) =====
     let pdfBlob = null;
     const host = document.createElement('div');
-    host.style.cssText = 'position:absolute;top:-20000px;left:0;width:794px;';
+    // Safari (iPhone) menghasilkan PDF kosong kalau elemen ditaruh jauh di luar layar.
+    // Taruh di pojok kiri atas di belakang halaman (z-index -1), dan render dari posisi scroll 0.
+    host.style.cssText = 'position:fixed;top:0;left:0;width:794px;z-index:-1;pointer-events:none;';
+    host.setAttribute('aria-hidden', 'true');
     host.innerHTML = invoiceHTML;
     document.body.appendChild(host);
     try {
@@ -3543,9 +3546,13 @@ window.printInvoice = async function(orderId, btn) {
           margin: 0,
           filename: filename,
           image: { type: 'jpeg', quality: 0.95 },
-          html2canvas: { scale: 2, useCORS: true, backgroundColor: '#FDF8F2', logging: false },
+          html2canvas: { scale: 2, useCORS: true, backgroundColor: '#FDF8F2', logging: false,
+                         scrollX: 0, scrollY: 0, x: 0, y: 0, windowWidth: 794, windowHeight: el.scrollHeight },
           jsPDF: { unit: 'px', format: [794, el.scrollHeight], orientation: 'portrait', hotfixes: ['px_scaling'] }
-        }).from(el).outputPdf('blob');
+        }).from(el).toCanvas().get('canvas').then(c => {
+          // Jangan pernah kirim PDF kosong: kalau hasil render polos, pakai mode cetak
+          if (_invCanvasLooksBlank(c)) throw new Error('Hasil render kosong');
+        }).toPdf().outputPdf('blob');
       }
     } catch (err) {
       console.warn('[printInvoice] PDF gagal dibuat, pakai mode cetak', err);
@@ -3563,6 +3570,23 @@ window.printInvoice = async function(orderId, btn) {
   }
 };
 
+
+// Cek kasar: hitung piksel yang jelas berbeda dari warna latar (#FDF8F2)
+function _invCanvasLooksBlank(c) {
+  try {
+    if (!c || !c.width || !c.height) return true;
+    const ctx = c.getContext('2d');
+    const { data } = ctx.getImageData(0, 0, c.width, c.height);
+    let ink = 0, n = 0;
+    const step = 4 * 37; // sampel tiap ~37 piksel
+    for (let i = 0; i < data.length; i += step) {
+      n++;
+      if (Math.abs(data[i] - 253) + Math.abs(data[i + 1] - 248) + Math.abs(data[i + 2] - 242) > 120) ink++;
+    }
+    return ink / n < 0.003;
+  } catch (e) { return false; }
+}
+
 // Lembar "Invoice siap": Bagikan (WhatsApp / Simpan ke File), Unduh PDF, Cetak.
 // navigator.share harus dipanggil dari klik baru, jadi tombolnya ada di lembar ini.
 function _showInvoiceShareSheet({ order, pdfBlob, filename, invoiceNo, printHTML }) {
@@ -3579,7 +3603,7 @@ function _showInvoiceShareSheet({ order, pdfBlob, filename, invoiceNo, printHTML
   ov.innerHTML = `<div class="inv-modal inv-share" role="dialog" aria-modal="true" aria-label="Invoice siap">
     <h2>Invoice siap</h2>
     <div class="inv-modal-sub">${_invEscHtml(filename)}${sizeKb ? ' · ' + sizeKb : ''}</div>
-    ${pdfBlob ? '' : '<div class="inv-share-warn">PDF tidak bisa dibuat di browser ini. Pakai <b>Cetak</b>, lalu pilih Bagikan / Simpan sebagai PDF.</div>'}
+    ${pdfBlob ? '' : '<div class="inv-share-warn">PDF otomatis gagal dibuat di HP ini. Tekan <b>Cetak</b>, lalu di layar cetak tekan ikon <b>Bagikan</b> (kotak panah ke atas) untuk kirim ke WhatsApp atau simpan sebagai PDF.</div>'}
     <div class="inv-share-actions">
       ${canShareFile ? '<button type="button" class="inv-share-btn primary" data-act="share">📤 Bagikan<small>WhatsApp, simpan ke File, dll.</small></button>' : ''}
       ${pdfBlob ? '<button type="button" class="inv-share-btn" data-act="download">⬇️ Simpan PDF<small>Unduh ke perangkat ini</small></button>' : ''}
