@@ -238,6 +238,15 @@
   .invoice-btn:hover{background:var(--accent);border-color:var(--accent);transform:translateY(-1px);}
   .invoice-btn:disabled{opacity:0.5;cursor:not-allowed;transform:none;}
   /* ======= Invoice Review Modal ======= */
+  .inv-share{max-width:420px;}
+  .inv-share-actions{display:flex;flex-direction:column;gap:10px;margin:8px 0 14px;}
+  .inv-share-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:14px 16px;border-radius:14px;border:1.5px solid rgba(0,0,0,0.08);background:#fff;font:inherit;font-weight:700;font-size:0.95rem;color:#1A1A2E;cursor:pointer;min-height:56px;}
+  .inv-share-btn small{font-weight:500;font-size:0.76rem;color:#8888AA;}
+  .inv-share-btn:hover{border-color:#5B4FD9;}
+  .inv-share-btn.primary{background:#16153A;border-color:#16153A;color:#fff;}
+  .inv-share-btn.primary small{color:rgba(255,255,255,0.7);}
+  .inv-share-warn{background:#FFF4D6;color:#7A5200;border-radius:12px;padding:10px 12px;font-size:0.82rem;margin-bottom:10px;}
+  .inv-share-close{width:100%;min-height:44px;border:0;background:transparent;font:inherit;font-weight:700;color:#51547A;cursor:pointer;}
   .inv-modal-overlay{position:fixed;inset:0;background:rgba(26,26,46,0.6);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;z-index:9999;padding:20px;opacity:0;transition:opacity 0.2s;}
   .inv-modal-overlay.inv-modal-show{opacity:1;}
   .inv-modal{background:#FDF8F2;border-radius:20px;padding:28px;max-width:560px;width:100%;max-height:92vh;overflow-y:auto;box-shadow:0 20px 60px rgba(0,0,0,0.25);font-family:'Plus Jakarta Sans',sans-serif;}
@@ -3507,79 +3516,45 @@ window.printInvoice = async function(orderId, btn) {
     const safeName = (order.name||'customer').replace(/[^\w\s-]/g,'').trim().replace(/\s+/g,'-').slice(0,30);
     const filename = `Invoice-${orderIdDisp}-${safeName}.pdf`;
 
-    // Detect iOS (Safari's html2canvas is unreliable — blank renders are common)
-    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-
-    if (isIOS) {
-      // iOS path: open new window with the invoice HTML and trigger the native
-      // print dialog. User picks "Save as PDF" from iOS share sheet — far more
-      // reliable than html2canvas-based rendering on mobile Safari.
-      // NOTE: window.open MUST run synchronously within the click handler,
-      // otherwise iOS blocks the popup.
-      const printWin = window.open('', '_blank');
-      if (!printWin) {
-        showToast('Popup diblokir. Izinkan popup untuk mencetak invoice.');
-        return;
-      }
-      const fullHTML = `<!DOCTYPE html>
-<html lang="id">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=794">
+    // Halaman cetak (dipakai tombol "Cetak" & cadangan kalau PDF gagal dibuat)
+    const printHTML = `<!DOCTYPE html>
+<html lang="id"><head><meta charset="UTF-8"><meta name="viewport" content="width=794">
 <title>${filename.replace(/\.pdf$/,'')}</title>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
-<style>
-  *{margin:0;padding:0;box-sizing:border-box;}
-  html,body{background:#FDF8F2;font-family:'DM Sans',sans-serif;}
-  @page{size:A4;margin:0;}
-  @media print{
-    html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-  }
-</style>
-</head>
-<body>
-${invoiceHTML}
-<script>
-  window.addEventListener('load', function(){
-    setTimeout(function(){ window.print(); }, 700);
-  });
-<\/script>
-</body>
-</html>`;
-      printWin.document.open();
-      printWin.document.write(fullHTML);
-      printWin.document.close();
-      showToast('Pilih "Save as PDF" di dialog print 📄');
-      return;
-    }
+<style>*{margin:0;padding:0;box-sizing:border-box;}html,body{background:#FDF8F2;font-family:'DM Sans',sans-serif;}@page{size:A4;margin:0;}@media print{html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact;}}</style>
+</head><body>${invoiceHTML}<script>window.addEventListener('load',function(){setTimeout(function(){window.print();},700);});<\/script></body></html>`;
 
-    // ===== Desktop / Android: html2pdf direct download =====
-    // Create off-screen container
+    // ===== Buat file PDF (semua perangkat) =====
+    let pdfBlob = null;
     const host = document.createElement('div');
     host.style.cssText = 'position:absolute;top:-20000px;left:0;width:794px;';
     host.innerHTML = invoiceHTML;
     document.body.appendChild(host);
-
-    // Wait for fonts + QRIS image to load
-    if (document.fonts && document.fonts.ready) { await document.fonts.ready; }
-    const qrImg = host.querySelector('img');
-    if (qrImg && !qrImg.complete) {
-      await new Promise(res => { qrImg.onload = res; qrImg.onerror = res; });
+    try {
+      if (document.fonts && document.fonts.ready) { await document.fonts.ready; }
+      const qrImg = host.querySelector('img');
+      if (qrImg && !qrImg.complete) {
+        await new Promise(res => { qrImg.onload = res; qrImg.onerror = res; });
+      }
+      await new Promise(r => setTimeout(r, 150));
+      const el = host.querySelector('#__invoice_doc');
+      if (typeof html2pdf === 'function') {
+        pdfBlob = await html2pdf().set({
+          margin: 0,
+          filename: filename,
+          image: { type: 'jpeg', quality: 0.95 },
+          html2canvas: { scale: 2, useCORS: true, backgroundColor: '#FDF8F2', logging: false },
+          jsPDF: { unit: 'px', format: [794, el.scrollHeight], orientation: 'portrait', hotfixes: ['px_scaling'] }
+        }).from(el).outputPdf('blob');
+      }
+    } catch (err) {
+      console.warn('[printInvoice] PDF gagal dibuat, pakai mode cetak', err);
+      pdfBlob = null;
+    } finally {
+      host.remove();
     }
-    await new Promise(r => setTimeout(r, 150));
 
-    const el = host.querySelector('#__invoice_doc');
-
-    await html2pdf().set({
-      margin: 0,
-      filename: filename,
-      image: { type: 'jpeg', quality: 0.95 },
-      html2canvas: { scale: 2, useCORS: true, backgroundColor: '#FDF8F2', logging: false },
-      jsPDF: { unit: 'px', format: [794, el.scrollHeight], orientation: 'portrait', hotfixes: ['px_scaling'] }
-    }).from(el).save();
-
-    document.body.removeChild(host);
-    showToast('Invoice berhasil dicetak 🧾');
+    _showInvoiceShareSheet({ order, pdfBlob, filename, invoiceNo, printHTML });
   } catch (e) {
     console.error('[printInvoice]', e);
     showToast('Gagal cetak invoice: ' + (e.message || e));
@@ -3587,6 +3562,58 @@ ${invoiceHTML}
     if (btn) { btn.disabled = false; btn.innerHTML = '🧾 Cetak Invoice'; }
   }
 };
+
+// Lembar "Invoice siap": Bagikan (WhatsApp / Simpan ke File), Unduh PDF, Cetak.
+// navigator.share harus dipanggil dari klik baru, jadi tombolnya ada di lembar ini.
+function _showInvoiceShareSheet({ order, pdfBlob, filename, invoiceNo, printHTML }) {
+  const file = pdfBlob ? new File([pdfBlob], filename, { type: 'application/pdf' }) : null;
+  const canShareFile = !!(file && navigator.canShare && navigator.canShare({ files: [file] }));
+  const url = pdfBlob ? URL.createObjectURL(pdfBlob) : '';
+  const wa = String(order.wa_number || '').replace(/\D/g, '').replace(/^0/, '62').replace(/^8/, '628');
+  const firstName = String(order.name || '').trim().split(/\s+/)[0] || '';
+  const caption = `Halo kak ${firstName}, berikut invoice ${invoiceNo} dari Aslan Teknik. Terima kasih 🙏`;
+  const sizeKb = pdfBlob ? Math.max(1, Math.round(pdfBlob.size / 1024)) + ' KB' : '';
+
+  const ov = document.createElement('div');
+  ov.className = 'inv-modal-overlay';
+  ov.innerHTML = `<div class="inv-modal inv-share" role="dialog" aria-modal="true" aria-label="Invoice siap">
+    <h2>Invoice siap</h2>
+    <div class="inv-modal-sub">${_invEscHtml(filename)}${sizeKb ? ' · ' + sizeKb : ''}</div>
+    ${pdfBlob ? '' : '<div class="inv-share-warn">PDF tidak bisa dibuat di browser ini. Pakai <b>Cetak</b>, lalu pilih Bagikan / Simpan sebagai PDF.</div>'}
+    <div class="inv-share-actions">
+      ${canShareFile ? '<button type="button" class="inv-share-btn primary" data-act="share">📤 Bagikan<small>WhatsApp, simpan ke File, dll.</small></button>' : ''}
+      ${pdfBlob ? '<button type="button" class="inv-share-btn" data-act="download">⬇️ Simpan PDF<small>Unduh ke perangkat ini</small></button>' : ''}
+      ${wa ? '<button type="button" class="inv-share-btn" data-act="wa">💬 Buka chat customer<small>' + _invEscHtml(order.wa_number) + ' — lampirkan PDF-nya di chat</small></button>' : ''}
+      <button type="button" class="inv-share-btn" data-act="print">🖨️ Cetak<small>Buka tampilan cetak</small></button>
+    </div>
+    <button type="button" class="inv-share-close" data-act="close">Tutup</button>
+  </div>`;
+  document.body.appendChild(ov);
+  requestAnimationFrame(() => ov.classList.add('inv-modal-show'));
+
+  const close = () => { ov.classList.remove('inv-modal-show'); setTimeout(() => { ov.remove(); if (url) URL.revokeObjectURL(url); }, 200); };
+  ov.addEventListener('click', async e => {
+    if (e.target === ov) return close();
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'close') return close();
+    if (act === 'share') {
+      try { await navigator.share({ files: [file], title: invoiceNo, text: caption }); showToast('Invoice dibagikan ✅'); }
+      catch (err) { if (err && err.name !== 'AbortError') showToast('Gagal membagikan: ' + err.message); }
+    } else if (act === 'download') {
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+      showToast('PDF disimpan 📄');
+    } else if (act === 'wa') {
+      window.open('https://wa.me/' + wa + '?text=' + encodeURIComponent(caption), '_blank', 'noopener');
+    } else if (act === 'print') {
+      const w = window.open('', '_blank');
+      if (!w) { showToast('Popup diblokir. Izinkan popup untuk mencetak.'); return; }
+      w.document.open(); w.document.write(printHTML); w.document.close();
+    }
+  });
+}
 // ============= END CETAK INVOICE =============
 
 </script>
