@@ -369,6 +369,18 @@
   .cm-col-bar{width:100%;max-width:34px;background:var(--accent);border-radius:4px 4px 0 0;}
   .cm-col-bar.pend{opacity:0.35;}
   .cm-col-lbl{font-size:0.66rem;color:var(--soft);margin-top:6px;text-align:center;line-height:1.3;border-top:1px solid var(--border);padding-top:5px;width:100%;}
+  .mb-prefill{background:#EEEDFF;color:#372CC0;border-radius:10px;padding:8px 12px;font-size:0.8rem;margin:-4px 0 12px;}
+  .mb-svc{display:grid;gap:6px;}
+  .mb-svc-row{display:flex;align-items:center;gap:8px;border:1px solid var(--line,#E2E5F0);border-radius:10px;padding:6px 8px 6px 12px;background:#fff;}
+  .mb-svc-row.on{border-color:#4A3FE0;background:#F6F5FF;}
+  .mb-svc-name{flex:1;font-size:0.85rem;font-weight:600;cursor:pointer;}
+  .mb-svc-price{font-size:0.75rem;color:#6F7191;white-space:nowrap;}
+  .mb-svc-qty{display:flex;align-items:center;gap:4px;}
+  .mb-svc-qty button{width:30px;height:30px;border-radius:8px;border:1px solid #C6CADD;background:#fff;font-weight:800;cursor:pointer;}
+  .mb-svc-qty span{min-width:18px;text-align:center;font-weight:700;font-size:0.85rem;}
+  .mb-svc-more{border:0;background:none;color:#372CC0;font-weight:700;font-size:0.8rem;cursor:pointer;padding:4px 0;text-align:left;}
+  .cm-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+  .cm-book{display:inline-flex;align-items:center;gap:6px;background:#16153A;color:#fff;padding:6px 14px;border-radius:100px;font-size:0.8rem;font-weight:700;border:0;cursor:pointer;margin-top:8px;font-family:inherit;}
   .cm-wa{display:inline-flex;align-items:center;gap:6px;background:#DCFCE7;color:#166534;padding:5px 12px;border-radius:100px;font-size:0.78rem;font-weight:600;text-decoration:none;border:1px solid #BBF7D0;margin-top:8px;}
 
   @media(max-width:800px){
@@ -879,6 +891,7 @@
   <div class="sched-modal" style="max-width:480px;max-height:90vh;overflow-y:auto;">
     <div class="sched-modal-title">Tambah Booking Manual</div>
     <div class="sched-modal-sub">Untuk pesanan yang masuk lewat WhatsApp / telepon, bukan lewat website.</div>
+    <div class="mb-prefill" id="mb-prefill" hidden></div>
 
     <div class="sched-field">
       <label>Nama Customer</label>
@@ -900,8 +913,14 @@
     </div>
     <div class="fg fr2">
       <div>
-        <label class="fl">Tipe AC</label>
-        <input type="text" class="fi" id="mb-ac-type" placeholder="Split 1 PK">
+        <label class="fl">Jenis AC</label>
+        <select class="fi" id="mb-ac-type" onchange="window.mbCalc()">
+          <option value="ss">Split Standard (½–1 PK)</option>
+          <option value="sb">Split Standard (1½–2 PK)</option>
+          <option value="inv">Split Inverter (½–1 PK)</option>
+          <option value="invb">Split Inverter (1½–2 PK)</option>
+          <option value="oth">Tidak tahu / lainnya</option>
+        </select>
       </div>
       <div>
         <label class="fl">Jumlah Unit</label>
@@ -913,8 +932,9 @@
       <input type="text" class="sched-input" id="mb-ac-brand" list="ac-brand-list" maxlength="60" placeholder="Daikin, Panasonic, Sharp...">
     </div>
     <div class="sched-field">
-      <label>Layanan <span style="font-weight:400;color:var(--soft)">(pisahkan dengan koma)</span></label>
-      <input type="text" class="sched-input" id="mb-services" placeholder="Cuci AC, Isi Freon">
+      <label>Layanan <span style="font-weight:400;color:var(--soft)">(ketuk untuk memilih, atur jumlah unit)</span></label>
+      <div class="mb-svc" id="mb-svc"></div>
+      <input type="text" class="sched-input" id="mb-services" placeholder="Layanan lain (opsional), pisahkan dengan koma" style="margin-top:8px">
     </div>
     <div class="fg fr2">
       <div>
@@ -933,8 +953,8 @@
       </div>
     </div>
     <div class="sched-field">
-      <label>Total Harga (Rp)</label>
-      <input type="number" class="sched-input" id="mb-total" min="0" step="1000" placeholder="150000">
+      <label>Total Harga (Rp) <span style="font-weight:400;color:var(--soft)" id="mb-total-hint">terisi otomatis dari daftar harga, bisa diubah</span></label>
+      <input type="number" class="sched-input" id="mb-total" min="0" step="1000" placeholder="0" oninput="this.dataset.manual='1'">
     </div>
     <div class="sched-field">
       <label>Status Booking</label>
@@ -2138,23 +2158,114 @@ window.applyIncomeCustom = function() {
 };
 
 // ── BOOKING MANUAL (Admin input, bukan dari web) ───────
-window.openManualBookingModal = function() {
+// ── Daftar harga (sama dengan form booking di website) ──
+const MB_PRICE = {
+  cuci:      {ss:110000, sb:160000, inv:160000, invb:190000, oth:110000},
+  periksa:   {ss:80000,  sb:80000,  inv:80000,  invb:80000,  oth:80000},
+  kapasitor: {ss:345000, sb:440000, inv:345000, invb:440000, oth:345000},
+  termis:    {ss:200000, sb:200000, inv:200000, invb:200000, oth:200000},
+  sensor:    {ss:200000, sb:200000, inv:200000, invb:200000, oth:200000},
+  overhaul:  {ss:560000, sb:560000, inv:560000, invb:560000, oth:560000},
+  bongkar:   {ss:250000, sb:315000, inv:250000, invb:315000, oth:250000},
+  pasang:    {ss:375000, sb:440000, inv:375000, invb:440000, oth:375000},
+  bongpas:   {ss:560000, sb:750000, inv:560000, invb:750000, oth:560000},
+  tambahR22: {ss:280000, sb:345000, inv:280000, invb:345000, oth:280000},
+  tambahR32: {ss:315000, sb:405000, inv:315000, invb:405000, oth:315000},
+  tambahR410:{ss:315000, sb:405000, inv:315000, invb:405000, oth:315000},
+  isiR22:    {ss:560000, sb:690000, inv:560000, invb:690000, oth:560000},
+  isiR32:    {ss:625000, sb:815000, inv:625000, invb:815000, oth:625000},
+  isiR410:   {ss:625000, sb:815000, inv:625000, invb:815000, oth:625000}
+};
+const MB_LBL = { cuci:'Cuci AC', periksa:'Pengecekan', kapasitor:'Ganti Kapasitor', termis:'Ganti Termis', sensor:'Ganti Sensor',
+  overhaul:'Overhaul', bongkar:'Bongkar', pasang:'Pasang', bongpas:'Bongkar + Pasang',
+  tambahR22:'Tambah Freon R22', tambahR32:'Tambah Freon R32', tambahR410:'Tambah Freon R410',
+  isiR22:'Isi Freon R22', isiR32:'Isi Freon R32', isiR410:'Isi Freon R410' };
+const MB_MAIN = ['cuci','periksa','tambahR32','tambahR22','bongpas','pasang','bongkar'];
+const MB_AC_LBL = { ss:'AC Split Standard (½–1 PK)', sb:'AC Split Standard (1½–2 PK)', inv:'AC Split Inverter (½–1 PK)', invb:'AC Split Inverter (1½–2 PK)', oth:'Tidak Tahu / Lainnya' };
+let mbSel = {}, mbShowAll = false;
+
+function mbAcKeyFromText(t) {
+  t = String(t || '').toLowerCase();
+  if (!t) return 'ss';
+  const big = /1½|1,5|1\.5|2 ?pk|1½–2/.test(t);
+  if (t.includes('inverter')) return big ? 'invb' : 'inv';
+  if (t.includes('tidak tahu') || t.includes('lainnya')) return 'oth';
+  return big ? 'sb' : 'ss';
+}
+window.mbCalc = function() {
+  const ac = document.getElementById('mb-ac-type').value || 'ss';
+  const box = document.getElementById('mb-svc');
+  const keys = mbShowAll ? Object.keys(MB_LBL) : MB_MAIN.concat(Object.keys(mbSel).filter(k => !MB_MAIN.includes(k)));
+  const rp = n => 'Rp' + Number(n).toLocaleString('id-ID');
+  box.innerHTML = keys.map(k => {
+    const q = mbSel[k] || 0;
+    return `<div class="mb-svc-row${q ? ' on' : ''}">
+      <span class="mb-svc-name" onclick="window.mbStep('${k}', ${q ? -q : 1})">${q ? '✓ ' : ''}${MB_LBL[k]}</span>
+      <span class="mb-svc-price">${rp(MB_PRICE[k][ac])}/unit</span>
+      <span class="mb-svc-qty"><button type="button" onclick="window.mbStep('${k}',-1)" aria-label="Kurangi">−</button><span>${q}</span><button type="button" onclick="window.mbStep('${k}',1)" aria-label="Tambah">+</button></span>
+    </div>`;
+  }).join('') + `<button type="button" class="mb-svc-more" onclick="window.mbToggleAll()">${mbShowAll ? 'Tampilkan layanan utama saja' : 'Tampilkan semua layanan (perbaikan, isi freon, dll.)'}</button>`;
+  const total = Object.keys(mbSel).reduce((a, k) => a + MB_PRICE[k][ac] * mbSel[k], 0);
+  const units = Object.values(mbSel).reduce((a, n) => Math.max(a, n), 0);
+  if (units) document.getElementById('mb-unit-count').value = units;
+  const tEl = document.getElementById('mb-total');
+  if (!tEl.dataset.manual) tEl.value = total || '';
+};
+window.mbStep = function(k, d) {
+  const n = Math.max(0, Math.min(20, (mbSel[k] || 0) + d));
+  if (n) mbSel[k] = n; else delete mbSel[k];
+  window.mbCalc();
+};
+window.mbToggleAll = function() { mbShowAll = !mbShowAll; window.mbCalc(); };
+
+window.openManualBookingModal = function(prefill) {
   document.getElementById('mb-name').value = '';
   document.getElementById('mb-wa').value = '';
   document.getElementById('mb-city').value = '';
   document.getElementById('mb-address').value = '';
-  document.getElementById('mb-ac-type').value = '';
+  document.getElementById('mb-ac-type').value = 'ss';
   document.getElementById('mb-unit-count').value = '1';
   document.getElementById('mb-ac-brand').value = '';
   document.getElementById('mb-services').value = '';
   document.getElementById('mb-date').value = new Date().toISOString().split('T')[0];
   document.getElementById('mb-time').value = '';
   document.getElementById('mb-total').value = '';
+  delete document.getElementById('mb-total').dataset.manual;
   document.getElementById('mb-status').value = 'confirmed';
   document.getElementById('mb-notes').value = '';
   document.getElementById('mb-msg').textContent = '';
   document.getElementById('mb-msg').className = 'form-msg';
+  const pf = document.getElementById('mb-prefill');
+  pf.hidden = true;
+  mbSel = {}; mbShowAll = false;
+  if (prefill && prefill.name) {
+    document.getElementById('mb-name').value = prefill.name || '';
+    document.getElementById('mb-wa').value = prefill.wa || '';
+    document.getElementById('mb-city').value = prefill.city || '';
+    document.getElementById('mb-address').value = prefill.address || '';
+    document.getElementById('mb-ac-type').value = mbAcKeyFromText(prefill.acType);
+    document.getElementById('mb-ac-brand').value = prefill.brand || '';
+    document.getElementById('mb-date').value = '';
+    pf.textContent = '👤 Data ' + prefill.name + ' diambil dari order terakhirnya. Tinggal pilih layanan, tanggal, dan jam.';
+    pf.hidden = false;
+  }
+  window.mbCalc();
   document.getElementById('manual-booking-modal').classList.add('open');
+  // Data diri sudah terisi → langsung lompat ke pilihan layanan
+  if (prefill && prefill.name) setTimeout(() => document.getElementById('mb-svc').scrollIntoView({ block: 'start', behavior: 'smooth' }), 80);
+};
+
+// Dari menu Pelanggan: bookingkan ulang customer ini
+window.openManualBookingFor = function(key) {
+  const c = (typeof custAll !== 'undefined' ? custAll : []).find(x => x.key === key);
+  if (!c) { showToast('Data pelanggan tidak ditemukan.'); return; }
+  const latest = (c.rows && c.rows[0] && c.rows[0].o) || {};
+  if (typeof window.closeCustomerModal === 'function') window.closeCustomerModal();
+  window.openManualBookingModal({
+    name: c.name, wa: c.wa, city: c.city, address: c.address,
+    acType: latest.ac_type || (c.acTypes[0] && c.acTypes[0][0]) || '',
+    brand: c.brand || latest.ac_brand || ''
+  });
 };
 
 window.closeManualBookingModal = function() {
@@ -2166,7 +2277,8 @@ window.saveManualBooking = async function() {
   const wa      = document.getElementById('mb-wa').value.trim();
   const city    = document.getElementById('mb-city').value.trim();
   const address = document.getElementById('mb-address').value.trim();
-  const acType  = document.getElementById('mb-ac-type').value.trim();
+  const acKey   = document.getElementById('mb-ac-type').value || 'oth';
+  const acType  = MB_AC_LBL[acKey];
   const units   = parseInt(document.getElementById('mb-unit-count').value) || 1;
   const svcRaw  = document.getElementById('mb-services').value.trim();
   const date    = document.getElementById('mb-date').value;
@@ -2182,7 +2294,11 @@ window.saveManualBooking = async function() {
   if (!date)              { msgEl.textContent='Tanggal servis wajib diisi.'; msgEl.className='form-msg err'; return; }
   if (!total || total<=0) { msgEl.textContent='Total harga wajib diisi.';    msgEl.className='form-msg err'; return; }
 
-  const services = svcRaw ? svcRaw.split(',').map(s=>s.trim()).filter(Boolean) : [];
+  const extra = svcRaw ? svcRaw.split(',').map(s=>s.trim()).filter(Boolean) : [];
+  const picked = Object.keys(mbSel);
+  if (!picked.length && !extra.length) { msgEl.textContent='Pilih minimal satu layanan.'; msgEl.className='form-msg err'; return; }
+  const services = picked.map(k => MB_LBL[k] + ' (' + mbSel[k] + ' unit)').concat(extra);
+  const servicesDetail = picked.map(k => ({ service: MB_LBL[k], key: k, qty: mbSel[k] }));
   const btn = document.getElementById('mb-save-btn');
   btn.disabled = true; btn.innerHTML = '<span class="spinner-sm"></span> Menyimpan...';
 
@@ -2193,6 +2309,7 @@ window.saveManualBooking = async function() {
       name, wa_number: wa, city, address,
       ac_type: acType, unit_count: units,
       services,
+      services_detail: servicesDetail,
       date: date,
       scheduled_date: date,
       scheduled_time: time || '',
@@ -2487,7 +2604,7 @@ function renderCustomers() {
       <td data-label="Layanan">${esc(svcStr)}${c.complaints.length ? `<div class="cust-sub">📝 ${c.complaints.length} catatan/keluhan</div>` : ''}</td>
       <td data-label="Servis Terakhir" style="white-space:nowrap">${lastStr}<div class="cust-sub">${lastSub}</div></td>
       <td data-label="Belanja" style="white-space:nowrap"><strong style="color:var(--green)">${fmt(c.spend)}</strong></td>
-      <td data-label=""><button class="act-btn" data-cust-open="${esc(c.key)}" style="margin:0">Detail</button></td>
+      <td data-label="" style="white-space:nowrap"><button class="act-btn" data-cust-open="${esc(c.key)}" style="margin:0">Detail</button> <button class="act-btn" onclick="window.openManualBookingFor('${esc(c.key)}')" style="margin:0" title="Buat booking baru dengan data pelanggan ini">📅 Booking</button></td>
     </tr>`;
   }).join('');
 }
@@ -2526,6 +2643,7 @@ window.openCustomer = function(key) {
     : '<div class="cust-ins-empty">Belum ada data.</div>';
   const chart = (title, body, wide) => `<div class="cm-chart${wide ? ' wide' : ''}"><div class="cm-chart-title">${title}</div>${body}</div>`;
   const hello = `Halo kak ${c.name}, `;
+  const bookBtn = `<button type="button" class="cm-book" onclick="window.openManualBookingFor('${esc(c.key)}')">📅 Bookingkan manual</button>`;
   const waBtn = c.waIntl
     ? `<a class="cm-wa" href="https://wa.me/${c.waIntl}?text=${encodeURIComponent(hello)}" target="_blank" rel="noopener">💬 Chat WhatsApp ${esc(c.wa)}</a>`
     : '<div class="cust-sub">Nomor WhatsApp belum tersedia</div>';
@@ -2535,7 +2653,7 @@ window.openCustomer = function(key) {
   document.getElementById('customer-modal-body').innerHTML = `
     <div class="cm-name">${esc(c.name)}</div>
     <div class="cust-sub">${esc([c.city, c.address].filter(Boolean).join(' · ') || 'Alamat belum ada')}</div>
-    ${waBtn}
+    <div class="cm-actions">${bookBtn}${waBtn}</div>
     <div class="cm-facts">
       ${fact('Total order', `${c.orderCount}x · ${c.doneCount} selesai`)}
       ${fact('Total belanja', fmt(c.spend))}
