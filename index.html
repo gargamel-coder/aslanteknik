@@ -566,24 +566,65 @@ var PRICE = {
   if (el) el.textContent = '© ' + range + ' Aslan Teknik. Semua hak dilindungi.';
 })();
 
-// ── VOUCHER — restore dari localStorage ───────────────
+// ── VOUCHER — voucher tersimpan dicek ulang ke database ──
+// Voucher yang tersimpan di browser TIDAK langsung dipakai: statusnya dicek
+// dulu. Yang nonaktif, kedaluwarsa, habis kuota, atau dihapus akan dilepas.
 var appliedVoucher = null;
-(function(){
+function voucherProblem(v) {
+  if (!v)                                return 'Kode voucher tidak ditemukan.';
+  if (!v.is_active)                      return 'Voucher ini sudah tidak aktif.';
+  if (new Date(v.expires_at) < new Date()) return 'Voucher sudah kedaluwarsa.';
+  if (v.used_count >= v.max_uses)        return 'Kuota voucher sudah habis.';
+  return '';
+}
+function readSavedVoucher() {
   try {
-    var saved = localStorage.getItem('aslan_voucher');
-    if (saved) {
-      appliedVoucher = JSON.parse(saved);
-      var discLabel = appliedVoucher.type === 'percent'
-        ? appliedVoucher.value + '%'
-        : 'Rp ' + Number(appliedVoucher.value).toLocaleString('id-ID');
-      document.getElementById('v-tag-text').textContent = appliedVoucher.code + ' — diskon ' + discLabel;
-      document.getElementById('v-tag').style.display = 'block';
-      document.getElementById('v-code-input').value = appliedVoucher.code;
-      document.getElementById('v-code-input').disabled = true;
-      document.getElementById('v-apply-btn').style.display = 'none';
+    var v = JSON.parse(localStorage.getItem('aslan_voucher'));
+    if (v && v.code) return v;
+  } catch(e) {}
+  try { localStorage.removeItem('aslan_voucher'); } catch(e) {}
+  return null;
+}
+function checkSavedVoucher() {
+  var saved = readSavedVoucher();
+  if (!saved || !window._fbDb) return;
+  var input = document.getElementById('v-code-input');
+  var msgEl = document.getElementById('v-msg');
+  var q = window._fbQuery(window._fbCollection(window._fbDb,'vouchers'), window._fbWhere('code','==',saved.code));
+  window._fbGetDocs(q).then(function(snap) {
+    // Pelanggan sudah menghapus atau mengganti voucher selagi dicek.
+    var cur = readSavedVoucher();
+    if (!cur || cur.code !== saved.code) return;
+    var vdata = snap.empty ? null : snap.docs[0].data();
+    var problem = voucherProblem(vdata);
+    if (problem) {
+      window.removeVoucher();
+      msgEl.textContent = saved.code + ': ' + problem;
+      msgEl.className = 'voucher-msg err';
+      return;
     }
-  } catch(e) { localStorage.removeItem('aslan_voucher'); }
-})();
+    appliedVoucher = { id:snap.docs[0].id, code:vdata.code, type:vdata.discount_type, value:vdata.discount_value };
+    try { localStorage.setItem('aslan_voucher', JSON.stringify(appliedVoucher)); } catch(e){}
+    var discLabel = appliedVoucher.type === 'percent'
+      ? appliedVoucher.value + '%'
+      : 'Rp ' + Number(appliedVoucher.value).toLocaleString('id-ID');
+    document.getElementById('v-tag-text').textContent = appliedVoucher.code + ' — diskon ' + discLabel;
+    document.getElementById('v-tag').style.display = 'block';
+    input.value = appliedVoucher.code;
+    input.disabled = true;
+    document.getElementById('v-apply-btn').style.display = 'none';
+    msgEl.textContent = '';
+    updDiscountDisplay();
+  }).catch(function(e) {
+    // Gagal dicek: diskon tidak dipasang, pelanggan bisa menekan Terapkan lagi.
+    console.warn('checkSavedVoucher:', e);
+    if (!appliedVoucher && !input.value) input.value = saved.code;
+  });
+}
+window.addEventListener('fbReady', checkSavedVoucher);
+// Halaman yang dibiarkan terbuka lama dicek lagi saat pelanggan kembali.
+document.addEventListener('visibilitychange', function(){ if (!document.hidden) checkSavedVoucher(); });
+window.addEventListener('pageshow', function(e){ if (e.persisted) checkSavedVoucher(); });
 
 function goBook() {
   document.getElementById('booking').scrollIntoView({behavior:'smooth'});
@@ -993,11 +1034,8 @@ window.applyVoucher = async function() {
     if (snap.empty) { msgEl.textContent='Kode voucher tidak ditemukan.'; msgEl.className='voucher-msg err'; btn.disabled=false; btn.textContent='Terapkan'; return; }
     var vdata = snap.docs[0].data();
     var vid   = snap.docs[0].id;
-    var now   = new Date();
-    var exp   = new Date(vdata.expires_at);
-    if (!vdata.is_active)               { msgEl.textContent='Voucher ini sudah tidak aktif.'; msgEl.className='voucher-msg err'; btn.disabled=false; btn.textContent='Terapkan'; return; }
-    if (exp < now)                      { msgEl.textContent='Voucher sudah kedaluwarsa.'; msgEl.className='voucher-msg err'; btn.disabled=false; btn.textContent='Terapkan'; return; }
-    if (vdata.used_count>=vdata.max_uses){ msgEl.textContent='Kuota voucher sudah habis.'; msgEl.className='voucher-msg err'; btn.disabled=false; btn.textContent='Terapkan'; return; }
+    var problem = voucherProblem(vdata);
+    if (problem) { msgEl.textContent=problem; msgEl.className='voucher-msg err'; btn.disabled=false; btn.textContent='Terapkan'; return; }
 
     appliedVoucher = { id:vid, code:vdata.code, type:vdata.discount_type, value:vdata.discount_value };
     // Simpan ke localStorage agar persist setelah refresh
